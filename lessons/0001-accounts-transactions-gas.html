@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 1 · Accounts, transactions &amp; gas</title>
+<link rel="stylesheet" href="../assets/course.css">
+</head>
+<body>
+<main class="page">
+
+<nav class="lesson-nav">
+  <span class="disabled">← No previous lesson</span>
+  <a href="../reference/ethereum-transactions.html">Cheat sheet: Transactions &amp; gas</a>
+  <span class="disabled">Lesson 2: your first contract (coming next) →</span>
+</nav>
+
+<p class="kicker">Lesson 1 · about 50 minutes</p>
+<h1>Accounts, transactions &amp; gas</h1>
+<p class="subtitle">By the end you will predict, to the exact wei, what a transaction does to the chain, and then prove it on a real local Ethereum node.</p>
+
+<h2>Why start here</h2>
+<p>Everything you'll build as a freelance EVM developer comes down to transactions. A Solidity function only runs when a transaction calls it. Each "Confirm" button in a dApp frontend makes the user's wallet sign one. A client's users pay gas on every call. If you can't reason exactly about what a transaction changes, what it costs, and what happens when it fails, every later topic will feel like guesswork. This lesson gives you that model.</p>
+
+<h2>1 · The world state is one big table</h2>
+<p>Think of Ethereum as a single shared table that maps <strong>addresses</strong> to <strong>accounts</strong>. There are two kinds of account:<span class="sidenote">Source: <a href="https://ethereum.org/developers/docs/accounts/">ethereum.org · Ethereum accounts</a>. An address is 20 bytes, written as 40 hex characters after <code>0x</code>.</span></p>
+<ul>
+  <li><strong>Externally-owned account (EOA)</strong>: controlled by whoever holds its private key. Creating one is free, and only an EOA can <em>start</em> a transaction.</li>
+  <li><strong>Contract account</strong>: a smart contract, controlled by its code. It never acts on its own. It runs only when a transaction (or another contract) calls it.</li>
+</ul>
+<p>Every account, of either kind, has the same four fields:<span class="sidenote">Since EIP-7702 an EOA can delegate to contract code. Leave that aside until later lessons.</span></p>
+<table>
+  <tr><th>Field</th><th>Meaning</th></tr>
+  <tr><td><code>nonce</code></td><td>For an EOA: how many transactions it has sent. Each nonce can be used only once, which stops a signed transaction from being replayed.</td></tr>
+  <tr><td><code>balance</code></td><td>The ETH the account holds, counted in <strong>wei</strong>.</td></tr>
+  <tr><td><code>codeHash</code></td><td>Hash of the account's EVM code. For a plain EOA it's the hash of empty code.</td></tr>
+  <tr><td><code>storageRoot</code></td><td>A hash summarising the contract's persistent storage. It's empty for EOAs.</td></tr>
+</table>
+<p>One more distinction you'll use with clients: <strong>an account is not a wallet</strong>. A wallet (MetaMask, Rabby, a hardware device) is an app that manages keys and lets you use accounts.<span class="sidenote">ethereum.org: "An account is not a wallet. A wallet is an interface or application that lets you interact with your Ethereum account."</span></p>
+
+<h2>2 · A transaction is a signed request to change the state</h2>
+<p>A transaction is an instruction, signed by an EOA's private key, that updates the world state.<span class="sidenote">Source: <a href="https://ethereum.org/developers/docs/transactions/">ethereum.org · Transactions</a>. Type 2 (EIP-1559) transactions are now the default.</span> Its main fields are:</p>
+<table>
+  <tr><th>Field</th><th>What it does</th></tr>
+  <tr><td><code>from</code></td><td>The sender, which must be an EOA. Its address is implied by the <code>signature</code>.</td></tr>
+  <tr><td><code>to</code></td><td>The recipient. If it's an EOA, ETH moves. If it's a contract, the contract's code runs.</td></tr>
+  <tr><td><code>value</code></td><td>ETH to send, in wei.</td></tr>
+  <tr><td><code>data</code></td><td>Optional input, for example which contract function to call and with what arguments.</td></tr>
+  <tr><td><code>nonce</code></td><td>Must match the sender's current nonce. Once the transaction is included, the sender's nonce goes up by one.</td></tr>
+  <tr><td><code>gasLimit</code></td><td>The most gas this transaction may use.</td></tr>
+  <tr><td><code>maxFeePerGas</code>, <code>maxPriorityFeePerGas</code></td><td>Caps on the price per unit of gas, and on the tip, that the sender will pay.</td></tr>
+</table>
+
+<h2>3 · Gas: what a transaction costs</h2>
+<p>Every EVM step costs a fixed number of <strong>gas</strong> units. A plain ETH transfer costs exactly <strong>21,000 gas</strong>.<span class="sidenote">Source: <a href="https://ethereum.org/developers/docs/gas/">ethereum.org · Gas and fees</a>.</span> The fee is:</p>
+<p class="formula">fee = gasUsed × (baseFee + priorityFee)</p>
+<ul>
+  <li>The <strong>base fee</strong> is set by the protocol per block and is <strong>burned</strong>, which removes it from circulation.</li>
+  <li>The <strong>priority fee</strong> (the tip) goes to the <strong>validator</strong> who includes the transaction.</li>
+  <li>You pay for gas <em>used</em>, not your <code>gasLimit</code>. Unused gas, and any gap between your <code>maxFeePerGas</code> and the actual price, is refunded. The limits are only caps.</li>
+</ul>
+<div class="callout">
+  <span class="label">Units</span>
+  1 ETH = 10<sup>18</sup> wei. &nbsp;1 gwei = 10<sup>9</sup> wei = 0.000000001 ETH. Gas prices are usually quoted in gwei. Balances on-chain are always stored in wei.
+</div>
+<p><strong>Worked example</strong> (from ethereum.org): a transfer uses 21,000 gas at base fee 10 gwei and tip 2 gwei. The fee is 21,000 × 12 = <strong>252,000 gwei = 0.000252 ETH</strong>. Of that, 0.00021 ETH is burned and 0.000042 ETH goes to the validator.</p>
+
+<h3>When a transaction fails</h3>
+<p>This is the part that catches people out. If a contract call <strong>reverts</strong> or runs out of gas, <strong>all of its state changes are rolled back</strong>, including any ETH it was sending. But the transaction is still in a block, so <strong>the sender still pays for the gas used</strong> and <strong>their nonce still goes up</strong>.<span class="sidenote">ethereum.org: "The fee is paid regardless of whether a transaction succeeds or fails." On running out of gas, the EVM "will revert any changes, but all the gas provided will still be consumed."</span></p>
+<div class="callout warn">
+  <span class="label">Exception</span>
+  A transaction that is invalid <em>before</em> it runs (for example a 20,000 gas limit on a transfer that needs 21,000) is rejected before inclusion. It costs nothing and doesn't change the nonce.
+</div>
+
+<hr>
+
+<h2>4 · Practice: predict the state</h2>
+<p>Work these out on paper first, then type your answer. A hint appears if you miss, and the worked answer after three misses. Use the converter if the zeros get slippery.</p>
+
+<div class="panel">
+  <h4>Setup</h4>
+  <div class="scenario">Alice (EOA): balance <strong>2 ETH</strong>, nonce <strong>7</strong>. &nbsp;Bob (EOA): balance 0, nonce 0. &nbsp;Vault: a contract.<br>For every transaction below: base fee <strong>10 gwei</strong>, Alice tips <strong>2 gwei</strong>.</div>
+
+  <p><strong>Tx A:</strong> Alice sends 0.5 ETH to Bob.</p>
+  <div class="exercise" data-answer="252000" data-unit="gwei"
+       data-hint="A transfer uses a fixed amount of gas. Multiply it by (base fee + tip)."
+       data-explain="21,000 × (10 + 2) = 252,000 gwei.">
+    <label>1. What fee does Alice pay for Tx A, in gwei?</label>
+  </div>
+  <div class="exercise" data-answer="1.499748" data-unit="ETH"
+       data-hint="Subtract both the value sent and the fee. 252,000 gwei is 0.000252 ETH."
+       data-explain="2 − 0.5 − 0.000252 = 1.499748 ETH.">
+    <label>2. Alice's balance after Tx A, in ETH?</label>
+  </div>
+  <div class="exercise" data-answer="8" data-unit=""
+       data-hint="The nonce counts transactions sent."
+       data-explain="7 → 8. One transaction sent and included.">
+    <label>3. Alice's nonce after Tx A?</label>
+  </div>
+
+  <p><strong>Tx B:</strong> Alice calls <code>Vault.deposit()</code> with value 1 ETH. The call <em>reverts</em> after using 40,000 gas.</p>
+  <div class="exercise" data-answer="0" data-unit="ETH"
+       data-hint="What happens to state changes, including ETH transfers, when a call reverts?"
+       data-explain="The revert rolls back everything the call did, including the 1 ETH transfer. The Vault receives nothing.">
+    <label>4. By how much does the Vault's balance change?</label>
+  </div>
+  <div class="exercise" data-answer="1.499268" data-unit="ETH"
+       data-hint="The 1 ETH comes back, but gas used is still paid: 40,000 × 12 gwei."
+       data-explain="Fee = 40,000 × 12 = 480,000 gwei = 0.00048 ETH. 1.499748 − 0.00048 = 1.499268 ETH.">
+    <label>5. Alice's balance after Tx B, in ETH?</label>
+  </div>
+  <div class="exercise" data-answer="9" data-unit=""
+       data-hint="Was the transaction included in a block, even though it failed?"
+       data-explain="8 → 9. A reverted transaction is still included, so it still uses up its nonce.">
+    <label>6. Alice's nonce after Tx B?</label>
+  </div>
+
+  <p><strong>Tx C:</strong> Alice sends 0.1 ETH to Bob, cautiously setting <code>gasLimit</code> 100,000, <code>maxFeePerGas</code> 50 gwei and <code>maxPriorityFeePerGas</code> 2 gwei.</p>
+  <div class="exercise" data-answer="0.000252" data-unit="ETH"
+       data-hint="Limits are caps. What does she actually use, and at what actual price?"
+       data-explain="She's charged for gas used (21,000) at the real price (10 + 2 gwei): 0.000252 ETH. The unused allowance is refunded.">
+    <label>7. What fee does Alice pay for Tx C, in ETH?</label>
+  </div>
+  <div class="exercise" data-answer="0" data-unit=""
+       data-hint="What does an EOA's nonce count?"
+       data-explain="Bob has received ETH twice but sent nothing. The nonce counts transactions sent, so his is still 0.">
+    <label>8. After all three transactions, what is Bob's nonce?</label>
+  </div>
+</div>
+
+<div class="wei-converter"></div>
+
+<h2>5 · Retrieval check</h2>
+<p>Answer from memory, without scrolling up. That effort is what makes it stick. Each question allows one attempt.</p>
+
+<div class="quiz" data-answer="1" data-explain="Only EOAs can start transactions. Contracts run only when a transaction, or another contract, calls them.">
+  <p class="q">1. Which kind of account can start a transaction?</p>
+  <ol><li>A smart contract's account</li><li>An externally-owned account</li><li>Any account holding ether</li><li>Only accounts holding code</li></ol>
+</div>
+
+<div class="quiz" data-answer="2" data-explain="The revert rolls back the state changes, value included, but the gas used was real work and is paid for anyway.">
+  <p class="q">2. A contract call reverts halfway through. What does the sender pay?</p>
+  <ol><li>No fees, since it failed</li><li>Only the value, not gas</li><li>Fees for gas actually used</li><li>Only the validator's tip</li></ol>
+</div>
+
+<div class="quiz" data-answer="3" data-explain="Under EIP-1559 the base fee is burned. Only the priority fee (tip) goes to the validator.">
+  <p class="q">3. Where does the base fee go?</p>
+  <ol><li>Paid to the validator</li><li>Refunded to the sender</li><li>Sent to the contract</li><li>Burned by the protocol</li></ol>
+</div>
+
+<div class="quiz" data-answer="0" data-explain="Each included transaction uses up exactly one nonce, whether it succeeded or reverted.">
+  <p class="q">4. Alice's nonce is 7. Her transaction is included in a block, then reverts. Her nonce is now…</p>
+  <ol><li>It becomes 8</li><li>It stays at 7</li><li>It resets to 0</li><li>It becomes 14</li></ol>
+</div>
+
+<div class="quiz" data-answer="2" data-explain="1 gwei = 10⁹ wei, and 1 ETH = 10¹⁸ wei, so 1 ETH = 10⁹ gwei.">
+  <p class="q">5. One gwei is how many wei?</p>
+  <ol><li>10<sup>18</sup> wei</li><li>10<sup>6</sup> wei</li><li>10<sup>9</sup> wei</li><li>10<sup>12</sup> wei</li></ol>
+</div>
+<p class="quiz-score"></p>
+
+<hr>
+
+<h2>6 · Do it for real: a local chain</h2>
+<p>Now check your model against a real Ethereum node running on your machine. You'll use <strong>Foundry</strong>, the toolkit you'll write and test contracts with for the rest of this course:<span class="sidenote">Source: <a href="https://getfoundry.sh/introduction/installation">Foundry · Installation</a> (the docs say the steps also work in WSL), <a href="https://getfoundry.sh/anvil/overview">Anvil overview</a>, <a href="https://getfoundry.sh/cast/reading-chain-data">cast: reading chain data</a>, <a href="https://getfoundry.sh/cast/sending-transactions">cast: sending transactions</a>.</span> <code>anvil</code> runs a local node and <code>cast</code> talks to it.</p>
+
+<ol class="checklist" data-key="lesson-0001-anvil">
+  <li><span class="step-title">Install Foundry</span>
+<pre><code>curl -L https://foundry.paradigm.xyz | bash
+source ~/.bashrc
+foundryup
+cast --version</code></pre>
+    <code>foundryup</code> installs <code>forge</code>, <code>cast</code>, <code>anvil</code> and <code>chisel</code>.
+  </li>
+  <li><span class="step-title">Start a local chain (terminal 1)</span>
+<pre><code>anvil</code></pre>
+    Anvil creates 10 dev accounts with 10,000 ETH each and prints their addresses and private keys. It listens on <code>http://127.0.0.1:8545</code>. Leave it running.
+    <div class="callout warn"><span class="label">Never on mainnet</span>These keys come from a publicly known mnemonic (<code>test test … junk</code>). Anyone can take funds sent to them on a real network.</div>
+  </li>
+  <li><span class="step-title">Name your actors (terminal 2)</span>
+    Copy account (0) as Alice and account (1) as Bob from anvil's output:
+<pre><code>export ETH_RPC_URL=http://127.0.0.1:8545
+export ALICE=0x...        # address (0)
+export ALICE_KEY=0x...    # private key (0)
+export BOB=0x...          # address (1)</code></pre>
+  </li>
+  <li><span class="step-title">Read the state</span>
+<pre><code>cast balance $ALICE --ether
+cast balance $ALICE        # same thing, in wei
+cast nonce $ALICE</code></pre>
+    <em>Before going on, predict:</em> after Alice sends Bob 1 ETH, what will each of their nonces be?
+  </li>
+  <li><span class="step-title">Send 1 ETH from Alice to Bob</span>
+<pre><code>cast send $BOB --value 1ether \
+  --private-key $ALICE_KEY --rpc-url $ETH_RPC_URL</code></pre>
+    Copy the <code>transactionHash</code> from the output.
+  </li>
+  <li><span class="step-title">Read the receipt, then predict Alice's balance to the wei</span>
+<pre><code>export TX=0x...           # the transactionHash
+cast receipt $TX status
+cast receipt $TX gasUsed
+cast receipt $TX effectiveGasPrice</code></pre>
+    <code>effectiveGasPrice</code> is the base fee plus tip actually paid per gas. Use the widget below to check your prediction exactly. Bash integers overflow at this size, so the widget uses exact big-integer maths.
+    <div class="balance-verifier" data-start-wei="10000000000000000000000" data-value-wei="1000000000000000000"></div>
+    <p class="meta">Assumes a fresh <code>anvil</code> where this is Alice's first transaction. If not, restart anvil and redo steps 4–6.</p>
+  </li>
+  <li><span class="step-title">Confirm against the chain</span>
+<pre><code>cast balance $ALICE        # does it match your prediction?
+cast nonce $ALICE          # and your nonce prediction?
+cast balance $BOB --ether
+cast nonce $BOB</code></pre>
+    If all four match what you predicted, your mental model is right for real.
+  </li>
+</ol>
+<p class="checklist-progress" data-for="lesson-0001-anvil"></p>
+
+<div class="primary-source">
+  <p class="label">Primary source: read this next</p>
+  <p><a href="https://ethereum.org/developers/docs/transactions/"><strong>ethereum.org · Transactions</strong></a>, then <a href="https://ethereum.org/developers/docs/gas/"><strong>Gas and fees</strong></a> (about 20 minutes together). These are the official docs this lesson is built on. Prefer video? The free <a href="https://updraft.cyfrin.io/courses">Cyfrin Updraft</a> "Blockchain Basics" course covers the same ground and is the long-form course spine for this curriculum.</p>
+</div>
+
+<p class="ask">Stuck, curious, or something didn't match? Ask me, your teacher, right here in the terminal. For example: "why is effectiveGasPrice not a round number?" or "what happens if two transactions use the same nonce?" When you're done, tell me how the predictions went so I can record what you've learned and pitch Lesson 2 at the right level.</p>
+<p class="meta">Keep for review: <a href="../reference/ethereum-transactions.html">Transactions &amp; gas cheat sheet</a>. Community for deeper questions: <a href="https://ethereum.stackexchange.com/">Ethereum Stack Exchange</a>.</p>
+
+</main>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/exercise.js"></script>
+<script src="../assets/checklist.js"></script>
+<script src="../assets/wei.js"></script>
+</body>
+</html>
